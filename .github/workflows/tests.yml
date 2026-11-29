@@ -24,10 +24,10 @@ jobs:
           cache: maven
 
       - name: Run unit tests
-        run: mvn -B test
+        run: bash .github/scripts/maven-with-central-retry.sh test
 
       - name: Run integration tests
-        run: mvn -B verify
+        run: bash .github/scripts/maven-with-central-retry.sh verify
 
       - name: Upload surefire reports
         if: always()

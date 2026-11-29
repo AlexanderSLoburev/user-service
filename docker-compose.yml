@@ -90,6 +90,44 @@ services:
     networks:
       - microservices
 
+  user-service:
+    build: ./user-service
+    container_name: user-service
+    ports:
+      - "8085:8085"
+    environment:
+      - SPRING_DATASOURCE_URL=jdbc:postgresql://postgres:5432/${POSTGRES_DB:-users}
+      - SPRING_DATASOURCE_USERNAME=${POSTGRES_USER:-app}
+      - SPRING_DATASOURCE_PASSWORD=${POSTGRES_PASSWORD:-app}
+      - SPRING_KAFKA_BOOTSTRAP_SERVERS=kafka:29092
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888
+    depends_on:
+      - postgres
+      - kafka
+      - config-server
+      - eureka-server
+    networks:
+      - microservices
+
+  api-gateway:
+    build:
+      context: .
+      dockerfile: api-gateway/Dockerfile
+    image: api-gateway:latest
+    container_name: api-gateway
+    ports:
+      - "9000:9000"
+    environment:
+      - EUREKA_CLIENT_SERVICEURL_DEFAULTZONE=http://eureka-server:8761/eureka/
+      - SPRING_CONFIG_IMPORT=optional:configserver:http://config-server:8888
+    depends_on:
+      - config-server
+      - eureka-server
+      - user-service
+    networks:
+      - microservices
+
 networks:
   microservices:
     name: microservices
