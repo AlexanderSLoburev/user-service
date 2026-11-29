@@ -190,3 +190,77 @@ mvn -pl notification-service test
 Для `user-service verify` нужен работающий Docker, но отдельная локальная база PostgreSQL не требуется: интеграционные тесты запускают временный контейнер. `verify` также создаёт отчёт JaCoCo в `user-service/target/site/jacoco/index.html` и проверяет минимальное покрытие ветвлений 85%.
 
 Unit-тесты запускаются в отдельном JVM (`forkCount=1` в родительском `pom.xml`), чтобы агент JaCoCo учитывал их покрытие. Интеграционные тесты (`UserServiceApplicationIT`, `NotificationApiIT`, `KafkaToEmailIT`, `NotificationServiceApplicationIT`) отключают Eureka-клиент свойством `eureka.client.enabled=false`, поэтому для их запуска не нужен работающий реестр.
+
+## Изменения ветки `loburev-stage8-Task9` относительно `development`
+
+Эта ветка добавляет контейнерный запуск всего учебного стенда и повышает устойчивость сборки в GitHub Actions.
+
+### Docker Compose
+
+`docker-compose.yml` теперь разворачивает не только инфраструктурные компоненты, но и все приложения проекта:
+
+- PostgreSQL;
+- Kafka;
+- Mailpit;
+- Config Server;
+- Eureka Server;
+- User Service;
+- API Gateway;
+- Notification Service.
+
+Все контейнеры соединены общей сетью `microservices`. Для PostgreSQL, Kafka и Mailpit заданы именованные тома и политика `restart: unless-stopped`. PostgreSQL и Kafka также получили healthcheck-проверки.
+
+Добавлены значения переменных окружения по умолчанию:
+
+| Переменная | Значение по умолчанию |
+|---|---|
+| `POSTGRES_USER` | `app` |
+| `POSTGRES_PASSWORD` | `app` |
+| `POSTGRES_DB` | `users` |
+| `POSTGRES_PORT` | `5432` |
+
+Значения можно переопределить в `.env`. Kafka в Docker доступен приложениям по адресу `kafka:29092`, а с хоста — по адресу `localhost:9092`. Внутренний межконтейнерный режим не затрагивает порт Kafka для локальных тестов.
+
+### Docker-образы и конфигурация приложений
+
+- Добавлены Dockerfile для Config Server, Eureka Server, API Gateway, Notification Service и User Service.
+- Для API Gateway и Notification Service используется многоэтапная сборка Maven в образе и запуск собранного JAR на JRE 21.
+- Для Config Server и Eureka Server путь к конфигурации и реестру приложений задаётся через переменные окружения Compose.
+- Config Server поддерживает переопределение расположения репозитория конфигурации переменной `CONFIG_REPO_PATH`; без переопределения используется локальный путь `../config-repo`.
+- `User Service` получает URL Config Server через переменную `SPRING_CONFIG_IMPORT`, поэтому в Docker используется адрес `http://config-server:8888`, а при локальном запуске сохраняется прежний адрес `localhost:8888`.
+
+Перед первым Docker-запуском соберите Maven-проект, так как Dockerfile Config Server, Eureka Server и User Service копируют заранее собранные JAR-файлы:
+
+```powershell
+mvn -DskipTests package
+docker compose up --build -d
+```
+
+Полный стенд доступен по адресам:
+
+| Компонент | Адрес |
+|---|---|
+| API Gateway | <http://localhost:9000> |
+| User Service | <http://localhost:8085> |
+| Notification Service | <http://localhost:8086> |
+| Eureka | <http://localhost:8761> |
+| Config Server | <http://localhost:8888> |
+| PostgreSQL | `localhost:5432` |
+| Kafka | `localhost:9092` |
+| Mailpit Web UI | <http://localhost:8025> |
+
+Остановить стенд:
+
+```powershell
+docker compose down
+```
+
+### CI для Maven
+
+Workflow unit- и integration-тестов в GitHub Actions теперь вызывает новый скрипт `.github/scripts/maven-with-central-retry.sh`.
+
+- Команды Maven выполняются с флагом `-B`.
+- Скрипт распознаёт HTTP 429 или ответ «Too Many Requests» от Maven Central.
+- При ограничении частоты запросов выполняется до двух повторов с задержкой 30 и 60 секунд.
+- Другие ошибки Maven завершают сборку сразу, без повторной попытки.
+- Unit-тесты и `mvn verify` сохраняют прежний порядок запуска и загрузку отчётов в артефакты.
